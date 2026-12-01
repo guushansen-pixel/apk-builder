@@ -86,6 +86,17 @@ nichts wird ersetzt, beide Pfade bleiben unabhaengig nutzbar.
   "nichts ausserhalb des Projektordners"-Philosophie wie beim Rest der
   Toolchain.
 
+## GitHub-Release (seit 2026-12-01)
+
+```powershell
+node toolsgh-release.mjs <owner/repo> <tag> <apk> [titel] [notizen-datei]
+```
+
+Legt den Release an (oder nimmt den vorhandenen), ersetzt eine gleichnamige
+APK und laedt sie hoch. Nutzt die in Git gespeicherte Anmeldung (`git credential
+fill`), gibt sie nie aus; kein `gh` noetig. Daniel moechte das nach jedem
+Release-Build (vorher war das Hochladen seine Aufgabe).
+
 ## Struktur
 
 - `lib\versions.ps1` - **einziger** Ort fuer Versionen und Download-URLs
