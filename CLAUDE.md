@@ -89,7 +89,7 @@ nichts wird ersetzt, beide Pfade bleiben unabhaengig nutzbar.
 ## GitHub-Release (seit 2026-12-01)
 
 ```powershell
-node toolsgh-release.mjs <owner/repo> <tag> <apk> [titel] [notizen-datei]
+node tools\gh-release.mjs <owner/repo> <tag> <apk> [titel] [notizen-datei]
 ```
 
 Legt den Release an (oder nimmt den vorhandenen), ersetzt eine gleichnamige
