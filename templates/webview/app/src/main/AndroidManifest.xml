@@ -8,6 +8,11 @@
          Android WebViews still gar nichts (kein Fehler, kein Effekt). -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Gemeinsame Sicherung: HealthLog ist die Sammelstelle (AppBackup.java). -->
+    <queries>
+        <package android:name="com.daniel.healthlog" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

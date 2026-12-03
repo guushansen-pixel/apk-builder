@@ -204,6 +204,20 @@ Release-Build (vorher war das Hochladen seine Aufgabe).
   `new-app.ps1` ohne diese Schalter auf und patchen weiter selbst - beides
   gleichzeitig ergaebe ein doppeltes `screenOrientation`-Attribut.
 
+- **Gemeinsame Sicherung ueber HealthLog (seit 2026-12-03 im Template).**
+  `AppBackup.java.tmpl` (von `new-app.ps1` neben `MainActivity` gelegt) laeuft
+  in `onCreate` direkt nach `super.onCreate`, also bevor der WebView seine
+  Speicherdateien oeffnet: hoechstens alle 20 h ein Schnappschuss von
+  `app_webview` (nur `Local Storage`, `IndexedDB`, `databases`) plus
+  `shared_prefs`, grosse Dateien hart verlinkt, gepackt und im Hintergrund an
+  `content://com.daniel.healthlog.inbox/backup/<paket>` geschickt (unveraendert
+  = nichts senden). Hat HealthLog die App zum Wiederherstellen vorgemerkt,
+  tauscht sie `app_webview` beim Kaltstart aus (alter Stand bleibt als
+  `app_webview.vor-wiederherstellung`). Ohne HealthLog passiert nichts. Das
+  Manifest bekommt dafuer `<queries>` fuer `com.daniel.healthlog`; die
+  Wrapper-Anker sind unveraendert. Gegenstueck: `health-logger/android-src/BackupHub.java`.
+  **Am Geraet ungetestet.**
+
 - **stderr-Falle in PowerShell 5.1.** PS 5.1 verpackt jede stderr-Zeile eines
   nativen Programms in einen ErrorRecord; bei `$ErrorActionPreference='Stop'`
   wird daraus ein terminierender Fehler - auch bei Exitcode 0. Genau daran ist

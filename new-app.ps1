@@ -163,6 +163,10 @@ New-Item -ItemType Directory -Path $pkgDir -Force | Out-Null
 $activity = Join-Path $pkgDir 'MainActivity.java'
 Move-Item $tmpl $activity -Force
 Expand-Tokens $activity
+# Gemeinsame Sicherung ueber HealthLog (seit 2026-12-03)
+$backupJava = Join-Path $pkgDir 'AppBackup.java'
+Move-Item (Join-Path $javaRoot 'AppBackup.java.tmpl') $backupJava -Force
+Expand-Tokens $backupJava
 
 # --- Launcher-Icon -----------------------------------------------------------
 # Das Foreground-Drawable ist die einzige Stelle mit der Icon-Geometrie:

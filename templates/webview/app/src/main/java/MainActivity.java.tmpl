@@ -37,6 +37,12 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // Gemeinsame Sicherung ueber HealthLog (AppBackup.java): Schnappschuss
+        // bzw. Wiederherstellen, solange der WebView seine Dateien noch nicht offen hat.
+        if (!AppBackup.beforeWebView(this)) {
+            return;
+        }
+
         webView = new WebView(this);
         webView.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,

@@ -1,0 +1,241 @@
+package {{PACKAGE_ID}};
+
+import android.app.Activity;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.util.Log;
+import android.widget.Toast;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * Gemeinsame Sicherung aller Apps (apk-builder-Template, seit 2026-12-03).
+ *
+ * Sammelstelle ist HealthLog (content://com.daniel.healthlog.inbox/backup/<paket>,
+ * nur Apps mit Daniels Signatur, jede App nur ihre eigene Sicherung). Ohne
+ * HealthLog passiert nichts.
+ *
+ * - Schnappschuss: hoechstens einmal in 20 h, beim Start VOR dem Anlegen des
+ *   WebView (dann sind die Speicherdateien in sich stimmig). Gesichert werden
+ *   die Web-Daten (Local Storage, IndexedDB, WebSQL unter app_webview) und
+ *   shared_prefs - kein files/ (dort liegen nur nachladbare Stimmen und
+ *   HealthLogs Sammlung). Grosse Dateien werden hart verlinkt, kleine kopiert,
+ *   das Packen und Senden laeuft danach im Hintergrund. Unveraendert = nichts senden.
+ * - Wiederherstellen: HealthLog merkt die Sicherung als "ausstehend" vor. Beim
+ *   naechsten Kaltstart holt die App sie, tauscht app_webview aus (der alte
+ *   Stand bleibt als app_webview.vor-wiederherstellung liegen) und meldet
+ *   "restored". Laeuft der WebView in diesem Prozess schon, beendet sich die
+ *   App und bittet um Neustart.
+ */
+final class AppBackup {
+    private static final String TAG = "AppBackup";
+    private static final Uri BASE = Uri.parse("content://com.daniel.healthlog.inbox/backup");
+    private static final String PREFS = "apk_backup";
+    private static final long EVERY = 20L * 3600 * 1000;
+    private static final long LINK_FROM = 4L * 1024 * 1024;
+    private static final String[] KEEP = { "Local Storage", "IndexedDB", "databases" };
+    private static boolean started = false;
+
+    private AppBackup() { }
+
+    private static Uri uri(Context c) { return Uri.withAppendedPath(BASE, c.getPackageName()); }
+
+    /** Vor dem Anlegen des WebView. false: die Activity hat sich beendet (Neustart noetig). */
+    static boolean beforeWebView(final Activity a) {
+        try {
+            if (pending(a)) {
+                if (started) {
+                    Toast.makeText(a, "Sicherung wird eingespielt - bitte die App neu oeffnen", Toast.LENGTH_LONG).show();
+                    a.finishAndRemoveTask();
+                    new Handler(Looper.getMainLooper()).postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 900);
+                    return false;
+                }
+                restore(a);
+            } else {
+                snapshotIfDue(a);
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "Sicherung", e);
+        }
+        started = true;
+        return true;
+    }
+
+    private static boolean pending(Context c) {
+        try (Cursor cur = c.getContentResolver().query(Uri.withAppendedPath(uri(c), "pending"), null, null, null, null)) {
+            return cur != null && cur.getCount() > 0;
+        } catch (Throwable e) {
+            return false;   // kein HealthLog oder keine Berechtigung
+        }
+    }
+
+    // ---- Wiederherstellen ---------------------------------------------------
+
+    private static void restore(Activity a) throws IOException {
+        ContentResolver cr = a.getContentResolver();
+        File data = a.getDataDir();
+        File tmp = new File(data, "backup.restore");
+        deleteTree(tmp);
+        if (!tmp.mkdirs()) throw new IOException("kein Platz");
+        int n = 0;
+        try (ParcelFileDescriptor pfd = cr.openFileDescriptor(uri(a), "r");
+             ZipInputStream z = new ZipInputStream(new BufferedInputStream(new FileInputStream(pfd.getFileDescriptor()), 1 << 16))) {
+            ZipEntry e;
+            byte[] buf = new byte[1 << 16];
+            String root = tmp.getCanonicalPath() + File.separator;
+            while ((e = z.getNextEntry()) != null) {
+                String name = e.getName();
+                if (e.isDirectory() || !(name.startsWith("webview/") || name.startsWith("prefs/"))) continue;
+                File f = new File(tmp, name);
+                if (!f.getCanonicalPath().startsWith(root)) continue;   // kein Ausbruch aus dem Ordner
+                File parent = f.getParentFile();
+                if (parent != null) parent.mkdirs();
+                try (OutputStream out = new FileOutputStream(f)) {
+                    int r;
+                    while ((r = z.read(buf)) > 0) out.write(buf, 0, r);
+                }
+                n++;
+            }
+        }
+        if (n == 0) { deleteTree(tmp); throw new IOException("Sicherung leer"); }
+        File wvNew = new File(tmp, "webview");
+        if (wvNew.isDirectory()) {
+            File wv = new File(data, "app_webview"), before = new File(data, "app_webview.vor-wiederherstellung");
+            deleteTree(before);
+            if (wv.exists() && !wv.renameTo(before)) throw new IOException("Umbenennen fehlgeschlagen");
+            if (!wvNew.renameTo(wv)) { before.renameTo(wv); throw new IOException("Einsetzen fehlgeschlagen"); }
+        }
+        File prefs = new File(tmp, "prefs");
+        File[] pf = prefs.listFiles();
+        if (pf != null) {
+            File sp = new File(data, "shared_prefs");
+            sp.mkdirs();
+            for (File f : pf) if (f.isFile()) copy(f, new File(sp, f.getName()));
+        }
+        deleteTree(tmp);
+        ContentValues v = new ContentValues();
+        v.put("v", 1);
+        try { cr.insert(Uri.withAppendedPath(uri(a), "restored"), v); } catch (Throwable ignored) { }
+        // Frischer Schnappschuss erst morgen: sonst ginge der gerade geholte Stand gleich wieder zurueck
+        a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("at", System.currentTimeMillis()).putString("fp", "").apply();
+        Toast.makeText(a, "Sicherung eingespielt", Toast.LENGTH_LONG).show();
+    }
+
+    // ---- Schnappschuss ------------------------------------------------------
+
+    private static void snapshotIfDue(Activity a) throws IOException {
+        final SharedPreferences p = a.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        final long now = System.currentTimeMillis();
+        if (now - p.getLong("at", 0) < EVERY) return;
+        File data = a.getDataDir(), wv = new File(data, "app_webview");
+        if (!wv.isDirectory()) return;
+        final File snap = new File(data, "backup.snap");
+        deleteTree(snap);
+        long[] fp = { 17 };
+        take(wv, new File(snap, "webview"), false, fp);
+        File sp = new File(data, "shared_prefs");
+        if (sp.isDirectory()) take(sp, new File(snap, "prefs"), true, fp);
+        final String sig = Long.toHexString(fp[0]);
+        if (sig.equals(p.getString("fp", "")) || !new File(snap, "webview").isDirectory()) {
+            p.edit().putLong("at", now).apply();
+            deleteTree(snap);
+            return;
+        }
+        final Context c = a.getApplicationContext();
+        new Thread(() -> {
+            boolean ok = false;
+            try { ok = send(c, snap); }
+            catch (Throwable e) { Log.w(TAG, "Senden", e); }
+            finally {
+                deleteTree(snap);
+                p.edit().putLong("at", now).putString("fp", ok ? sig : p.getString("fp", "")).apply();
+            }
+        }, "AppBackup").start();
+    }
+
+    /** Baum spiegeln: unter app_webview nur die Datenordner (KEEP), sonst alles. */
+    private static void take(File src, File dst, boolean all, long[] fp) throws IOException {
+        File[] list = src.listFiles();
+        if (list == null) return;
+        for (File f : list) {
+            if (f.isDirectory()) {
+                boolean keep = all;
+                if (!keep) for (String k : KEEP) if (k.equals(f.getName())) keep = true;
+                take(f, new File(dst, f.getName()), keep, fp);
+            } else if (all && !"LOCK".equals(f.getName())) {
+                dst.mkdirs();
+                File t = new File(dst, f.getName());
+                long len = f.length();
+                fp[0] = fp[0] * 1000003L ^ (f.getPath().hashCode() * 31L + len) * 31L + f.lastModified();
+                if (len >= LINK_FROM) {
+                    try { android.system.Os.link(f.getPath(), t.getPath()); continue; } catch (Throwable ignored) { }
+                }
+                copy(f, t);
+            }
+        }
+    }
+
+    private static boolean send(Context c, File snap) throws IOException {
+        ContentResolver cr = c.getContentResolver();
+        Uri u = uri(c);
+        try (ParcelFileDescriptor pfd = cr.openFileDescriptor(u, "w")) {
+            if (pfd == null) return false;
+            try (ZipOutputStream z = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(pfd.getFileDescriptor()), 1 << 16))) {
+                z.setLevel(1);
+                zipTree(z, snap, "");
+            }
+        } catch (java.io.FileNotFoundException | SecurityException e) {
+            return false;   // HealthLog fehlt oder ist zu alt
+        }
+        ContentValues v = new ContentValues();
+        v.put("v", 1);
+        return cr.insert(Uri.withAppendedPath(u, "done"), v) != null;
+    }
+
+    private static void zipTree(ZipOutputStream z, File dir, String prefix) throws IOException {
+        File[] list = dir.listFiles();
+        if (list == null) return;
+        byte[] buf = new byte[1 << 16];
+        for (File f : list) {
+            String name = prefix + f.getName();
+            if (f.isDirectory()) { zipTree(z, f, name + "/"); continue; }
+            z.putNextEntry(new ZipEntry(name));
+            try (InputStream in = new FileInputStream(f)) {
+                int r;
+                while ((r = in.read(buf)) > 0) z.write(buf, 0, r);
+            }
+            z.closeEntry();
+        }
+    }
+
+    private static void copy(File from, File to) throws IOException {
+        byte[] buf = new byte[1 << 16];
+        try (InputStream in = new FileInputStream(from); OutputStream out = new FileOutputStream(to)) {
+            int r;
+            while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
+        }
+    }
+
+    private static void deleteTree(File f) {
+        File[] list = f.listFiles();
+        if (list != null) for (File x : list) deleteTree(x);
+        f.delete();
+    }
+}
