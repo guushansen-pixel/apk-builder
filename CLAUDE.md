@@ -216,7 +216,7 @@ Release-Build (vorher war das Hochladen seine Aufgabe).
   `app_webview.vor-wiederherstellung`). Ohne HealthLog passiert nichts. Das
   Manifest bekommt dafuer `<queries>` fuer `com.daniel.healthlog`; die
   Wrapper-Anker sind unveraendert. Gegenstueck: `health-logger/android-src/BackupHub.java`.
-  **Am Geraet ungetestet.**
+  **Geraetetest 2026-12-04:** alle 15 Apps liefern (nur bei echtem Kaltstart), Einspielen mit Klangraum klappt. Schwachstelle: kein Log, ein gescheiterter Versuch wartet trotzdem 20 h (beim naechsten Neubau aller Apps beheben).
 
 - **stderr-Falle in PowerShell 5.1.** PS 5.1 verpackt jede stderr-Zeile eines
   nativen Programms in einen ErrorRecord; bei `$ErrorActionPreference='Stop'`
