@@ -32,7 +32,7 @@ import java.util.zip.ZipOutputStream;
  * nur Apps mit Daniels Signatur, jede App nur ihre eigene Sicherung). Ohne
  * HealthLog passiert nichts.
  *
- * - Schnappschuss: hoechstens einmal in 20 h, beim Start VOR dem Anlegen des
+ * - Schnappschuss: hoechstens einmal in 20 h (nach einem Fehlschlag wieder nach 1 h), beim Start VOR dem Anlegen des
  *   WebView (dann sind die Speicherdateien in sich stimmig). Gesichert werden
  *   die Web-Daten (Local Storage, IndexedDB, WebSQL unter app_webview) und
  *   shared_prefs - kein files/ (dort liegen nur nachladbare Stimmen und
@@ -49,6 +49,8 @@ final class AppBackup {
     private static final Uri BASE = Uri.parse("content://com.daniel.healthlog.inbox/backup");
     private static final String PREFS = "apk_backup";
     private static final long EVERY = 20L * 3600 * 1000;
+    /** Nach einem Fehlschlag (HealthLog nicht erreichbar o. ae.) nicht 20 h warten, sondern nach 1 h neu versuchen. */
+    private static final long RETRY = 1L * 3600 * 1000;
     private static final long LINK_FROM = 4L * 1024 * 1024;
     private static final String[] KEEP = { "Local Storage", "IndexedDB", "databases" };
     private static boolean started = false;
@@ -161,11 +163,16 @@ final class AppBackup {
         final Context c = a.getApplicationContext();
         new Thread(() -> {
             boolean ok = false;
+            String err = "HealthLog hat nicht angenommen";
             try { ok = send(c, snap); }
-            catch (Throwable e) { Log.w(TAG, "Senden", e); }
+            catch (Throwable e) { Log.w(TAG, "Senden", e); err = String.valueOf(e); }
             finally {
                 deleteTree(snap);
-                p.edit().putLong("at", now).putString("fp", ok ? sig : p.getString("fp", "")).apply();
+                SharedPreferences.Editor ed = p.edit();
+                if (ok) ed.putLong("at", now).putString("fp", sig).putInt("fails", 0).remove("err");
+                // Fehlschlag: "at" so setzen, dass der naechste Start nach RETRY wieder sichert (seit 2026-12-05)
+                else ed.putLong("at", now - EVERY + RETRY).putInt("fails", p.getInt("fails", 0) + 1).putString("err", err);
+                ed.apply();
             }
         }, "AppBackup").start();
     }

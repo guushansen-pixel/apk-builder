@@ -211,7 +211,8 @@ Release-Build (vorher war das Hochladen seine Aufgabe).
   `app_webview` (nur `Local Storage`, `IndexedDB`, `databases`) plus
   `shared_prefs`, grosse Dateien hart verlinkt, gepackt und im Hintergrund an
   `content://com.daniel.healthlog.inbox/backup/<paket>` geschickt (unveraendert
-  = nichts senden). Hat HealthLog die App zum Wiederherstellen vorgemerkt,
+  = nichts senden; Fehlschlag = Neuversuch nach 1 h statt 20 h, seit 2026-12-05,
+  Zaehler `fails`/`err` in den Prefs `apk_backup`). Hat HealthLog die App zum Wiederherstellen vorgemerkt,
   tauscht sie `app_webview` beim Kaltstart aus (alter Stand bleibt als
   `app_webview.vor-wiederherstellung`). Ohne HealthLog passiert nichts. Das
   Manifest bekommt dafuer `<queries>` fuer `com.daniel.healthlog`; die
